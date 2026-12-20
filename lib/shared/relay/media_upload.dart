@@ -34,6 +34,7 @@ const _generateVideoPosterMethod = 'generateVideoPoster';
 const _transcodeImageToJpegMethod = 'transcodeImageToJpeg';
 const _readClipboardImageMethod = 'readClipboardImage';
 const _clipboardHasImageMethod = 'clipboardHasImage';
+const _clipboardChangedMethod = 'clipboardChanged';
 const _uploadAuthKind = 24242;
 const _uploadAuthLifetimeSeconds = 60;
 const _heicBrands = {
@@ -49,6 +50,14 @@ const _heicBrands = {
 final _mediaUploadPlatformChannel = MethodChannel(
   _mediaUploadPlatformChannelName,
 );
+// One handler for every composer. iOS signals each in-app clipboard change.
+final Stream<void> _clipboardChanges = () {
+  final changes = StreamController<void>.broadcast();
+  _mediaUploadPlatformChannel.setMethodCallHandler((call) async {
+    if (call.method == _clipboardChangedMethod) changes.add(null);
+  });
+  return changes.stream;
+}();
 
 const _allowedImageMimeTypes = {
   'image/jpeg',
@@ -328,6 +337,9 @@ class MediaUploadService {
       usage: usage,
     );
   }
+
+  /// Fires on each in-app clipboard change on iOS, such as a cut or copy.
+  Stream<void> get clipboardChanges => _clipboardChanges;
 
   Future<bool> clipboardHasImage() async {
     return await _mediaUploadPlatformChannel.invokeMethod<bool>(

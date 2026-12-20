@@ -211,7 +211,7 @@ class ComposeBar extends HookConsumerWidget {
       iosAttachmentPopover: iosAttachmentPopover,
       onDraftIdentityChanged: voiceNote.onDraftIdentityChanged,
     );
-    final clipboardHasImage = useState(false);
+    final clipboardHasImage = useValueNotifier(false);
     final customEmoji = ref.watch(customEmojiListProvider);
     final reducedMotion = _useComposerReducedMotion(context);
     final composerExpansionController = useAnimationController(

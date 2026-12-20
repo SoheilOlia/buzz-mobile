@@ -39,6 +39,7 @@ import os.log
   )
   private var communityKeyboardChannel: FlutterMethodChannel?
   private var communityKeyboardObserver: NSObjectProtocol?
+  private var clipboardObserver: NSObjectProtocol?
   private var hapticsChannel: FlutterMethodChannel?
   private let voiceStartFeedback = UIImpactFeedbackGenerator(style: .medium)
   private let voiceCancelFeedback = UIImpactFeedbackGenerator(style: .rigid)
@@ -116,6 +117,10 @@ import os.log
       NotificationCenter.default.removeObserver(observer)
     }
     communityKeyboardObserver = nil
+    if let observer = clipboardObserver {
+      NotificationCenter.default.removeObserver(observer)
+    }
+    clipboardObserver = nil
     detachCoordinators()
     nativeProfileSetupCoordinator = nil
     nativeCommunityEntryCoordinator = nil
@@ -239,6 +244,16 @@ import os.log
     )
     mediaUploadChannel?.setMethodCallHandler { [weak self] call, result in
       self?.handleMediaUploadMethodCall(call, result: result)
+    }
+    if let observer = clipboardObserver {
+      NotificationCenter.default.removeObserver(observer)
+    }
+    clipboardObserver = NotificationCenter.default.addObserver(
+      forName: UIPasteboard.changedNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      // A cut or copy in this app. Only a signal is sent: Dart rechecks with
+      // hasImages, which reads no contents and shows no paste prompt.
+      self?.mediaUploadChannel?.invokeMethod("clipboardChanged", arguments: nil)
     }
     pushChannel = FlutterMethodChannel(
       name: "buzz/push",
