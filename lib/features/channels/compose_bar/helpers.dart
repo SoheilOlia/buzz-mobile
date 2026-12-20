@@ -144,7 +144,8 @@ void _useComposerExpansionMotion({
 }
 
 // iOS only: whether the clipboard holds an image, for the paste action.
-// Re-checked when the field takes focus and when the app resumes.
+// Re-checked when the field takes focus, when the app resumes and when this
+// app changes the clipboard.
 void _useComposerClipboardImage({
   required BuildContext context,
   required WidgetRef ref,
@@ -154,11 +155,13 @@ void _useComposerClipboardImage({
   useEffect(() {
     if (defaultTargetPlatform != TargetPlatform.iOS) return null;
 
+    final service = ref.read(mediaUploadServiceProvider);
     var disposed = false;
     Future<void> refreshClipboardAvailability() async {
-      final hasImage = await ref
-          .read(mediaUploadServiceProvider)
-          .clipboardHasImage();
+      // A check that fails hides Paste Image rather than leaving it stale.
+      final hasImage = await service.clipboardHasImage().catchError(
+        (Object _) => false,
+      );
       if (!disposed && context.mounted) {
         clipboardHasImage.value = hasImage;
       }
@@ -171,12 +174,16 @@ void _useComposerClipboardImage({
     final lifecycleListener = AppLifecycleListener(
       onResume: refreshClipboardAvailability,
     );
+    final changes = service.clipboardChanges.listen(
+      (_) => refreshClipboardAvailability(),
+    );
     focusNode.addListener(refreshWhenFocused);
     refreshClipboardAvailability();
     return () {
       disposed = true;
       focusNode.removeListener(refreshWhenFocused);
       lifecycleListener.dispose();
+      changes.cancel();
     };
   }, [focusNode]);
 }

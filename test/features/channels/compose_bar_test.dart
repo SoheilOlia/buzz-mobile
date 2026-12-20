@@ -214,6 +214,35 @@ void _setMockMediaUploadPlatformHandler(
       .setMockMethodCallHandler(_mediaUploadPlatformChannel, handler);
 }
 
+/// The media upload platform answers `setUpAll` in [main] installs.
+Future<Object?> _defaultMediaUploadPlatformCall(MethodCall call) async {
+  switch (call.method) {
+    case 'sanitizeImageForUpload':
+      final arguments = call.arguments as Map<Object?, Object?>;
+      return arguments['bytes'] as Uint8List;
+    case 'transcodeImageToJpeg':
+      return _pngBytes;
+    case 'clipboardHasImage':
+      return true;
+    default:
+      return null;
+  }
+}
+
+/// Delivers the iOS signal that this app changed the clipboard.
+Future<void> _sendClipboardChanged(WidgetTester tester) async {
+  // Straight to the handler. The app sets it once, so the channel buffer
+  // would deliver into the zone of whichever test set it first.
+  await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+    _mediaUploadPlatformChannel.name,
+    _mediaUploadPlatformChannel.codec.encodeMethodCall(
+      const MethodCall('clipboardChanged'),
+    ),
+    null,
+  );
+  await tester.pumpAndSettle();
+}
+
 void _setMockNativeAttachmentPopoverHandler(
   Future<Object?> Function(MethodCall call)? handler,
 ) {
@@ -846,19 +875,7 @@ void main() {
   });
 
   setUpAll(() {
-    _setMockMediaUploadPlatformHandler((call) async {
-      switch (call.method) {
-        case 'sanitizeImageForUpload':
-          final arguments = call.arguments as Map<Object?, Object?>;
-          return arguments['bytes'] as Uint8List;
-        case 'transcodeImageToJpeg':
-          return _pngBytes;
-        case 'clipboardHasImage':
-          return true;
-        default:
-          return null;
-      }
-    });
+    _setMockMediaUploadPlatformHandler(_defaultMediaUploadPlatformCall);
   });
 
   tearDownAll(() {
@@ -6771,7 +6788,7 @@ void main() {
     testWidgets('iOS native context menu preserves defaults and pastes image', (
       tester,
     ) async {
-      final menus = _captureNativeComposerMenus();
+      final menus = _captureNativeComposerMenus(clipboardHasText: true);
       final previousPlatform = debugDefaultTargetPlatformOverride;
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       try {
@@ -6823,8 +6840,10 @@ void main() {
         final pasteImage = items.singleWhere(
           (item) => item['title'] == 'Paste Image',
         );
-        expect(pasteImage['title'], 'Paste Image');
-        expect(items.skip(1).any((item) => item['type'] != 'custom'), isTrue);
+        // Native Paste, with its own consent, comes before Paste Image.
+        final paste = items.indexWhere((item) => item['type'] == 'paste');
+        expect(paste, isNonNegative);
+        expect(items.indexOf(pasteImage), greaterThan(paste));
         await _nativeComposerMenuEvent('ContextMenu.onPerformCustomAction', [
           null,
           pasteImage['id'] as String,
@@ -6832,7 +6851,59 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byTooltip('Remove attachment'), findsOneWidget);
+
+        // Text cut or copied in the app: iOS signals it, and the reopened menu
+        // offers Paste and no Paste Image, without rebuilding ComposeBar.
+        bool? clipboardImage = false; // null makes the check fail
+        _setMockMediaUploadPlatformHandler((call) async {
+          if (call.method != 'clipboardHasImage') return null;
+          return clipboardImage ??
+              (throw PlatformException(code: 'clipboard_unavailable'));
+        });
+        Future<List<Map<dynamic, dynamic>>> reopen() async {
+          editableTextState.hideToolbar();
+          await tester.pump();
+          editableTextState.showToolbar();
+          await tester.pumpAndSettle();
+          return menus.last;
+        }
+
+        final rebuilt = <Widget>[];
+        debugOnRebuildDirtyWidget = (element, _) => rebuilt.add(element.widget);
+        addTearDown(() => debugOnRebuildDirtyWidget = null);
+        await _sendClipboardChanged(tester);
+        debugOnRebuildDirtyWidget = null;
+        expect(rebuilt.whereType<ComposeBar>(), isEmpty);
+        var reopened = await reopen();
+        expect(
+          reopened.where((item) => item['title'] == 'Paste Image'),
+          isEmpty,
+        );
+        expect(reopened.where((item) => item['type'] == 'paste'), hasLength(1));
+
+        // An image copied back brings it back.
+        clipboardImage = true;
+        await _sendClipboardChanged(tester);
+        reopened = await reopen();
+        expect(reopened.last['title'], 'Paste Image');
+
+        // A check that fails hides it again rather than leaving it stale, and
+        // the next image copied in the app restores it.
+        clipboardImage = null;
+        await _sendClipboardChanged(tester);
+        expect(tester.takeException(), isNull);
+        reopened = await reopen();
+        expect(
+          reopened.where((item) => item['title'] == 'Paste Image'),
+          isEmpty,
+        );
+        expect(reopened.where((item) => item['type'] == 'paste'), hasLength(1));
+        clipboardImage = true;
+        await _sendClipboardChanged(tester);
+        reopened = await reopen();
+        expect(reopened.last['title'], 'Paste Image');
       } finally {
+        _setMockMediaUploadPlatformHandler(_defaultMediaUploadPlatformCall);
         debugDefaultTargetPlatformOverride = previousPlatform;
       }
     });
@@ -6881,19 +6952,7 @@ void main() {
           isEmpty,
         );
       } finally {
-        _setMockMediaUploadPlatformHandler((call) async {
-          switch (call.method) {
-            case 'sanitizeImageForUpload':
-              final arguments = call.arguments as Map<Object?, Object?>;
-              return arguments['bytes'] as Uint8List;
-            case 'transcodeImageToJpeg':
-              return _pngBytes;
-            case 'clipboardHasImage':
-              return true;
-            default:
-              return null;
-          }
-        });
+        _setMockMediaUploadPlatformHandler(_defaultMediaUploadPlatformCall);
         debugDefaultTargetPlatformOverride = previousPlatform;
       }
     });
@@ -6901,6 +6960,7 @@ void main() {
     testWidgets('iOS adaptive Paste Image reads the clipboard into shared path', (
       tester,
     ) async {
+      _captureNativeComposerMenus(clipboardHasText: true);
       final previousPlatform = debugDefaultTargetPlatformOverride;
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       try {
@@ -6948,6 +7008,11 @@ void main() {
         final pasteImage = menu.buttonItems!.singleWhere(
           (item) => item.label == 'Paste Image',
         );
+        final paste = menu.buttonItems!.indexWhere(
+          (item) => item.type == ContextMenuButtonType.paste,
+        );
+        expect(paste, isNonNegative);
+        expect(menu.buttonItems!.indexOf(pasteImage), greaterThan(paste));
         pasteImage.onPressed!();
         await tester.pumpAndSettle();
 
@@ -9684,12 +9749,19 @@ Future<void> _inviteOutside(WidgetTester tester) async {
   await tester.tap(find.widgetWithText(TextButton, 'Invite'));
 }
 
-List<List<Map<dynamic, dynamic>>> _captureNativeComposerMenus() {
+/// Records the native menus shown; `clipboardHasText` is what
+/// `Clipboard.hasStrings` reports.
+List<List<Map<dynamic, dynamic>>> _captureNativeComposerMenus({
+  bool clipboardHasText = false,
+}) {
   final menus = <List<Map<dynamic, dynamic>>>[];
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(SystemChannels.platform, (call) async {
         if (call.method == 'ContextMenu.showSystemContextMenu') {
           menus.add(((call.arguments as Map)['items'] as List).cast<Map>());
+        }
+        if (call.method == 'Clipboard.hasStrings') {
+          return {'value': clipboardHasText};
         }
         return null;
       });

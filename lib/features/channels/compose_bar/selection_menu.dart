@@ -69,12 +69,13 @@ class _ComposerSelectionMenu extends HookWidget {
                     title: 'Format',
                     onPressed: () => pendingFormat.value = true,
                   ),
+                // After the native items, so native Paste comes first.
+                ...SystemContextMenu.getDefaultItems(editable),
                 if (clipboardHasImage)
                   IOSSystemContextMenuItemCustom(
                     title: 'Paste Image',
                     onPressed: onPasteImage,
                   ),
-                ...SystemContextMenu.getDefaultItems(editable),
               ],
       );
       if (menu.items.isEmpty) return const SizedBox.shrink();
@@ -100,13 +101,13 @@ class _ComposerSelectionMenu extends HookWidget {
                 label: 'Format',
                 onPressed: () => formatting.value = true,
               ),
+            ...editable.contextMenuButtonItems,
             if (defaultTargetPlatform == TargetPlatform.iOS &&
                 clipboardHasImage)
               ContextMenuButtonItem(
                 label: 'Paste Image',
                 onPressed: onPasteImage,
               ),
-            ...editable.contextMenuButtonItems,
           ];
     return AdaptiveTextSelectionToolbar.buttonItems(
       anchors: editable.contextMenuAnchors,
